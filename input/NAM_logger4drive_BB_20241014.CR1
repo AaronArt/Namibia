@@ -1,0 +1,175 @@
+= 'CR1000
+'Created by Short Cut (2.5)
+'Car measurements for FRM4STS LST FICE campaign, June 2017
+'Adapted to also work with KT15.81 (different wvl range!) 
+'F. Goettsche, 13.10.2024																																
+
+'Declare Variables and Units
+Public U_bat
+Public T_panel
+Public LSBT_KT1
+Public LSBT_KT1581
+Public Sky_BT_KT2
+
+Public PT100_TC_UNTEN
+Public PT100_TK_UNTEN
+Public PT100_TC_MITTE
+Public PT100_TK_MITTE
+Public PT100_TC_OBEN
+Public PT100_TK_OBEN
+
+Public PT100_TC_AVERAGE
+
+Public PT100_RES_UNTEN
+Public PT100_RES_MITTE
+Public PT100_RES_OBEN
+
+
+
+
+'Extra variables for calculation of land surface temperature:
+Dim    BB_rad, sky_rad, land_rad, TK
+Public LST
+
+'Declare constants used by Plank and InvPlanck Subroutines:
+Const mu_kt15 = 10.55
+Const abs_zero = -273.15
+Const C1 = 1.1911*10^8
+Const C2 = 14388.0
+Const Pi = 3.141592654
+Const emi = 0.94
+
+Units U_bat=Volts
+Units T_panel=Deg C
+Units LSBT_KT1=Deg C
+Units LSBT_KT1581=Deg C
+Units Sky_BT_KT2=Deg C
+Units LST=Deg C
+
+Units PT100_TC_UNTEN=Deg C
+Units PT100_TK_UNTEN=K
+Units PT100_TC_MITTE=Deg C
+Units PT100_TK_MITTE=K
+Units PT100_TC_OBEN=Deg C
+Units PT100_TK_OBEN=K
+Units PT100_TC_AVERAGE=Deg C
+
+
+'Garmin GPS 
+Const LOCAL_TIME_OFFSET = 0   'Local time offset relative to UTC time
+Const GPS_COM_PORT = Com4     'ComPort of GPS (C7 and C8)
+Const MAX_TIME_OFFSET = 500   'Maximum acceptable Time Offset
+
+Dim nmea_sentence(2) As String * 90                                            'Variable to hold the NMEA sentence
+Public gps_data(15)
+Alias gps_data(1)  = lat_deg            : Units lat_deg = degrees              'Degrees latitude (+ = North; - = South)
+Alias gps_data(2)  = lat_min            : Units lat_min = minutes              'Minutes latitude
+Alias gps_data(3)  = lon_deg            : Units lon_deg = degrees              'Degress longitude (+ = East; - = West)
+Alias gps_data(4)  = lon_min            : Units lon_min = minutes              'Minutes longitude
+Alias gps_data(5)  = speed              : Units speed = m/s                    'Speed
+Alias gps_data(6)  = course             : Units course = degrees               'Course over ground
+Alias gps_data(7)  = magnetic_variation : Units magnetic_variation = unitless  'Magnetic variation from true north (+ = East; - = West)
+Alias gps_data(8)  = fix_quality        : Units fix_quality = unitless         'GPS fix quality: 0 = invalid, 1 = GPS, 2 = differential GPS, 6 = estimated
+Alias gps_data(9)  = nmbr_satellites    : Units nmbr_satellites = unitless     'Number of satellites used for fix
+Alias gps_data(10) = altitude           : Units altitude = m                   'Antenna altitude
+Alias gps_data(11) = pps                : Units pps = ms                       'usec into sec of system clock when PPS rising edge occurs, typically 990,000 once synced
+Alias gps_data(12) = dt_since_gprmc     : Units dt_since_gprmc = s             'Time since last GPRMC string, normally less than 1 second
+Alias gps_data(13) = gps_ready          : Units gps_ready = unitless           'Counts from 0 to 10, 10 = ready
+Alias gps_data(14) = max_clock_change   : Units max_clock_change = ms          'Maximum value the clock was changed in msec
+Alias gps_data(15) = nmbr_clock_change  : Units nmbr_clock_change = samples    'Number of times the clock was changed
+
+
+'Define Data Tables
+
+DataTable(BB_data,True,-1)
+	DataInterval(0,10,Sec,10)
+	'Allocate the whole CF-Card:
+	'CardOut(0,-1)
+	'Allocate space for one week on CF-card:
+	CardOut(0,604800)
+	
+  Sample(1,LSBT_KT1,IEEE4)
+  Sample(1,LSBT_KT1581,IEEE4)
+  Sample(1,Sky_BT_KT2,IEEE4)
+  
+  Sample(1,PT100_TC_AVERAGE,IEEE4)
+	Sample(1,PT100_TC_UNTEN,IEEE4)
+	Sample(1,PT100_TC_MITTE,IEEE4)
+	Sample(1,PT100_TC_OBEN,IEEE4)
+	Sample(1,PT100_RES_UNTEN,IEEE4)
+	Sample(1,PT100_RES_MITTE,IEEE4)
+	Sample(1,PT100_RES_OBEN,IEEE4)  	
+	
+  Sample(1,lat_deg,IEEE4)
+  Sample(1,lat_min,IEEE4)
+  Sample(1,lon_deg,IEEE4)
+  Sample(1,lon_min,IEEE4)
+  Sample(1,speed,IEEE4)
+  Sample(1,course,IEEE4)
+  Sample(1,altitude,IEEE4)
+EndTable
+
+
+'Convert brightness temperature in Celsius into radiance
+Sub Planck(TC, rad)
+		TK = TC - abs_zero
+		rad = C1 * mu_kt15^(-5.0) / ( EXP(C2/(TK*mu_kt15)) - 1.0 )
+EndSub
+
+'Convert radiance into brightness temperature in Celsius
+Sub InvPlanck(rad, TC)
+		TK = C2 /( mu_kt15 * LN(C1/(mu_kt15^5 * rad) + 1.0) )
+		TC = TK  + abs_zero
+EndSub
+
+
+
+
+'Main Program
+BeginProg
+	Scan(10,Sec,1,0)
+		'Datalogger Battery Voltage and Panel-Temperature measurements:
+		Battery(U_bat)
+		'Default Datalogger Panel Temperature measurement:
+		PanelTemp (T_panel,250)
+
+    'Garmin GPS
+    GPS(gps_data, GPS_COM_PORT, LOCAL_TIME_OFFSET*3600, MAX_TIME_OFFSET, nmea_sentence(1))
+
+	  'Use BrHalf3W because the mobile calibration logger uses 3WHB10K bridges (3-wire half bridges) on ports DIFF 1-3. 
+	  'The multipliers (penultimate parameter in BrHalf3W) were determined from 15min averages during measurements in ice-bath;
+	  'They compensate for deviations of the external PT-100 (nominally at 100 Ohm at 0 Deg C) and the ratio with the 10 kOhm precison 
+	  'resistor (part of 3WHB10K). The result of BRH_25malf3W is a ratio, which is logged but only useful for PT-100 ice-bath calibration.
+	  '1st PT-100 of the blackbody (SE 1&2 = DIFF 1):
+	 	BrHalf3W(PT100_RES_UNTEN,1,mV25,1,Vx1,1,1830,True,0,_50Hz,100.402,0)
+		PRT(PT100_TC_UNTEN,1,PT100_RES_UNTEN,1.0,0)
+		PT100_TK_UNTEN=PT100_TC_UNTEN+273.15
+
+    '2nd PT-100 of the blackbody (SE 3&4 = DIFF 2):
+	 	BrHalf3W(PT100_RES_MITTE,1,mV25,3,Vx1,1,1830,True,0,_50Hz,100.200,0)
+		PRT(PT100_TC_MITTE,1,PT100_RES_MITTE,1.0,0)
+		PT100_TK_MITTE=PT100_TC_MITTE+273.15
+
+   '3rd PT-100 of the blackbody (SE 5&6 = DIFF 3):
+	 	'BrHalf3W(PT100_RES_OBEN,1,mV25,5,Vx1,1,1830,True,0,_50Hz,100.402,0)
+		'PRT(PT100_TC_OBEN,1,PT100_RES_OBEN,1.0,0)
+		'PT100_TK_OBEN=PT100_TC_OBEN+273.15
+
+    'PT100_TC_AVERAGE = (PT100_TC_UNTEN+PT100_TC_MITTE+PT100_TC_OBEN)/3.0
+    PT100_TC_AVERAGE = (PT100_TC_UNTEN+PT100_TC_MITTE)/2.0
+
+		'LSBT_KT1: T-range from -25C to +100C, current 0-20mA; max 5000mV on 250 Ohm
+		VoltDiff(LSBT_KT1,1,mV5000,4,True,0,250,0.025,-25.0)
+
+		'LSBT_KT1581 (for KT15.81): T-range from 0C to +70C, current 0-20mA; max 5000mV on 250 Ohm
+		VoltDiff(LSBT_KT1581,1,mV5000,6,True,0,250,0.014,0.0)
+				
+		'Sky_BT_KT2: T-range from -100C to +100C, current 0-20mA; max 5000mV on 250 Ohm
+		VoltDiff(Sky_BT_KT2,1,mV5000,8,True,0,250,0.04,-100.0)
+				
+			
+		'Call Data Table and Store Data
+		CallTable(BB_data)
+
+	NextScan
+EndProg
