@@ -6,20 +6,12 @@ import numpy as np
 import datetime
 import read_raw  # your module from above
 import LST_Frank
+import os
 
-def main():
-    # Read config
-    cfg = configparser.ConfigParser()
-    cfg.read("input/config.ini")
-    P = cfg["Parameters"]
-
-    # Input paths
-    dat_file = P["station_data_file"]
-    gpx_file = P["gpx_file"]
-    outpath  = P.get("outpath", "output")
-    stationshort = P.get("stationshort","GBB_D")
-    version  = P.get("version","1.0")
-
+def create_netcdf(dat_file, gpx_file, outpath, stationshort, version, title, location):
+    """
+    Creates a NetCDF file from raw station data.
+    """
     # 1) get raw & trim
     station_data = read_raw.getData(dat_file, gpx_file)
     station_data = read_raw.trim_to_gpx(station_data)
@@ -40,6 +32,8 @@ def main():
         station_data['lsbt_kt1581'], station_data['sky_bt_kt2'], emis_kt1581=0.894)
 
     # 3) write netCDF
+    if not os.path.exists(outpath):
+        os.makedirs(outpath)
     out = f"{outpath}/{stationshort}_v{version}.nc"
     ds = netCDF4.Dataset(out,'w',format='NETCDF4')
     ds.createDimension('time', n)
@@ -80,13 +74,29 @@ def main():
 
     # Global attrs
     ds.Conventions = "CF-1.6"
-    ds.title       = P.get("title","LST Drive Measurements")
-    ds.location    = P.get("Location","")
+    ds.title       = title
+    ds.location    = location
     ds.date_created= datetime.datetime.utcnow().isoformat()+"Z"
     ds.close()
     print(f"NetCDF written: {out}")
+    return out
 
-if __name__=="__main__":
+def main():
+    # This main function now reads from config.ini for standalone execution.
+    # The new main script will call create_netcdf directly.
+    cfg = configparser.ConfigParser()
+    cfg.read("input/config.ini")
+    P = cfg["Parameters"]
+
+    dat_file = P["station_data_file"]
+    gpx_file = P["gpx_file"]
+    outpath  = P.get("outpath", "output")
+    stationshort = P.get("stationshort","GBB_D")
+    version  = P.get("version","1.0")
+    title = P.get("title","LST Drive Measurements")
+    location = P.get("Location","")
+
+    create_netcdf(dat_file, gpx_file, outpath, stationshort, version, title, location)
+
+if __name__== "__main__":
     main()
-
-
