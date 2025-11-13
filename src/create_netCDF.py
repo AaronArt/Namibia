@@ -4,8 +4,8 @@ import configparser
 import netCDF4
 import numpy as np
 import datetime
-import read_raw  # your module from above
-import LST_Frank
+from . import read_raw
+from . import LST_Frank
 import os
 
 def create_netcdf(dat_file, gpx_file, outpath, stationshort, version, title, location):

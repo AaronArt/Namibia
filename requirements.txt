@@ -1,0 +1,11 @@
+# Core scientific computing
+numpy>=1.21.0
+
+# NetCDF file handling
+netCDF4>=1.5.7
+
+# Plotting and visualization
+matplotlib>=3.5.0
+
+# Optional: for better performance with large datasets
+scipy>=1.7.0

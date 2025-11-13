@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+*.egg-info/
+dist/
+build/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+~
+
+# Output files (comment these if you want to track outputs)
+output/netcdf/*.nc
+output/statistics/*.nc
+output/plots/*.png
+output/plots/*.html
+output/csv/*.csv
+
+# Large data files
+input/SEVIRI/*
+input/MODIS/*
+*.dat
+*.gpx
+
+# Archive (development files)
+archive/

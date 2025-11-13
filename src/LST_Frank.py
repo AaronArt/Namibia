@@ -7,7 +7,7 @@ Created on 11.11.2014
 # LST_Frank.py
 
 import numpy as np
-import planck
+from . import planck
 
 def calc_LST_kt1585(lsbt_kt1585, sky_bt, emis_kt1585=0.933):
     """

@@ -13,9 +13,11 @@ from datetime import datetime, timedelta, timezone
 # -----------------------------------------------------------------------------
 EPOCH2000 = datetime(2000, 1, 1, tzinfo=timezone.utc)
 
+
 def dt2000(sec):
     """Convert seconds since 2000-01-01 UTC to a datetime object."""
     return EPOCH2000 + timedelta(seconds=float(sec))
+
 
 # -----------------------------------------------------------------------------
 # Data Reading Functions
@@ -28,6 +30,7 @@ def read_mobile(path, var):
         time = ds.variables['time'][:].astype(float)
     return data, time
 
+
 def read_station_W(path):
     """Read LST and time from Station W, converting Julian Date to seconds."""
     with Dataset(path) as ds:
@@ -37,6 +40,7 @@ def read_station_W(path):
     time = (jd - 2451544.5) * 86400.0
     return lst, time
 
+
 def read_station_P(path):
     """Read LST and time from Station P, converting seconds from 1981 to 2000 epoch."""
     with Dataset(path) as ds:
@@ -45,6 +49,7 @@ def read_station_P(path):
     # Calculate offset between 1981 and 2000 epochs
     offset = (np.datetime64("2000-01-01T00:00:00Z") - np.datetime64("1981-01-01T00:00:00Z")) / np.timedelta64(1, "s")
     return lst, raw_time - float(offset)
+
 
 # -----------------------------------------------------------------------------
 # Data Processing Functions
@@ -84,24 +89,67 @@ def resample_mobile(data, time):
 
     return np.array(vals), np.array(mins)
 
+
 def match_series(tA, dA, tB, dB, nameA, nameB):
     """
     Find the overlapping time period for two time series and trim them to the same length.
+    Returns the overlapping times and data arrays for both series.
     """
     tmin, tmax = max(tA[0], tB[0]), min(tA[-1], tB[-1])
-    iA = np.where((tA >= tmin) & (tA <= tmax))[0]
-    iB = np.where((tB >= tmin) & (tB <= tmax))[0]
-    N = min(len(iA), len(iB))
+    maskA = (tA >= tmin) & (tA <= tmax)
+    maskB = (tB >= tmin) & (tB <= tmax)
+
+    tA_match = tA[maskA]
+    dA_match = dA[maskA]
+    tB_match = tB[maskB]
+    dB_match = dB[maskB]
 
     print(f"  Matched {nameA} and {nameB}:")
-    print(f"    Overlap from {dt2000(tmin).strftime('%H:%M')} to {dt2000(tmax).strftime('%H:%M')}, n={N}")
+    print(f"    Overlap from {dt2000(tA_match[0]).strftime('%H:%M')} to {dt2000(tA_match[-1]).strftime('%H:%M')}, n={len(tA_match)}")
 
-    return (tA[iA[:N]], dA[iA[:N]], tB[iB[:N]], dB[iB[:N]])
+    return tA_match, dA_match, tB_match, dB_match
+
 
 def calculate_stats(a, b):
     """Calculate mean and standard deviation of the difference between two arrays."""
     diff = a - b
     return np.nanmean(diff), np.nanstd(diff)
+
+
+def _ensure_common_times(t_mobile_a, t_mobile_b):
+    """Return sorted common times (seconds) shared by both mobile series."""
+    common, idx_a, idx_b = np.intersect1d(t_mobile_a, t_mobile_b, assume_unique=False, return_indices=True)
+    if common.size == 0:
+        raise ValueError("No common time samples between matched mobile series.")
+    return common, idx_a, idx_b
+
+
+def _extract_mobile_at(times, full_times, series):
+    """Extract mobile series values at specific times using searchsorted."""
+    indices = np.searchsorted(full_times, times)
+    # Guard against floating rounding issues
+    if not np.all(indices < len(full_times)):
+        raise ValueError("Index out of bounds when aligning mobile data.")
+    if not np.allclose(full_times[indices], times, atol=1e-6):
+        # fallback to nearest neighbour
+        indices = np.array([np.argmin(np.abs(full_times - t)) for t in times])
+        if not np.allclose(full_times[indices], times, atol=1e-3):
+            raise ValueError("Unable to align mobile times within tolerance.")
+    return series[indices]
+
+
+def _interpolate_station(times, station_time, station_values):
+    """Interpolate station data onto the requested timeline."""
+    station_time = np.asarray(station_time, dtype=float)
+    station_values = np.asarray(station_values, dtype=float)
+    valid = np.isfinite(station_time) & np.isfinite(station_values)
+    if not np.any(valid):
+        return np.full_like(times, np.nan, dtype=float)
+    order = np.argsort(station_time[valid])
+    st = station_time[valid][order]
+    sv = station_values[valid][order]
+    return np.interp(times, st, sv)
+
 
 # -----------------------------------------------------------------------------
 # Output Function
@@ -112,7 +160,7 @@ def write_netcdf(filepath, day, t, v1, v2, w, p):
     with Dataset(filepath, 'w') as nc:
         nc.description = f"Comparison of mobile (KT1581, KT1585) and fixed (W, P) LST for {day}"
         nc.createDimension('time', len(t))
-        
+
         time_var = nc.createVariable('time', 'f8', ('time',))
         time_var[:] = t
         time_var.units = "seconds since 2000-01-01 00:00:00 UTC"
@@ -123,9 +171,11 @@ def write_netcdf(filepath, day, t, v1, v2, w, p):
         nc.createVariable('lst_p', 'f4', ('time',))[:] = p
     print(f"  Saved stats to: {filepath}")
 
+
 # -----------------------------------------------------------------------------
 # Main execution function
 # -----------------------------------------------------------------------------
+
 
 def run_comparison(config):
     """
@@ -158,16 +208,41 @@ def run_comparison(config):
         r2, _ = resample_mobile(k2, t_m)
 
         # Match against Station P
-        _, d1p, _, dp = match_series(t_bin, r1, P_t, P_lst, "Mobile", "Station P")
-        _, d2p, _, _ = match_series(t_bin, r2, P_t, P_lst, "Mobile", "Station P")
-        m1p, s1p = calculate_stats(d1p, dp)
-        m2p, s2p = calculate_stats(d2p, dp)
+        t_mobile_p, mobile_k1581_p, t_station_p, station_p = match_series(
+            t_bin, r1, P_t, P_lst, "Mobile", "Station P")
+        t_mobile_p2, mobile_k1585_p, _, _ = match_series(
+            t_bin, r2, P_t, P_lst, "Mobile", "Station P (KT1585)")
 
         # Match against Station W
-        _, d1w, _, dw = match_series(t_bin, r1, W_t, W_lst, "Mobile", "Station W")
-        _, d2w, _, _ = match_series(t_bin, r2, W_t, W_lst, "Mobile", "Station W")
-        m1w, s1w = calculate_stats(d1w, dw)
-        m2w, s2w = calculate_stats(d2w, dw)
+        t_mobile_w, mobile_k1581_w, t_station_w, station_w = match_series(
+            t_bin, r1, W_t, W_lst, "Mobile", "Station W")
+        t_mobile_w2, mobile_k1585_w, _, _ = match_series(
+            t_bin, r2, W_t, W_lst, "Mobile", "Station W (KT1585)")
+
+        # Check consistency between KT1581/KT1585 matches for each station
+        if not np.allclose(t_mobile_p, t_mobile_p2):
+            raise ValueError("KT1581 and KT1585 mobile timelines differ for Station P.")
+        if not np.allclose(t_mobile_w, t_mobile_w2):
+            raise ValueError("KT1581 and KT1585 mobile timelines differ for Station W.")
+
+        # Find times common to both station overlaps
+        common_times, idx_p, idx_w = _ensure_common_times(t_mobile_p, t_mobile_w)
+
+        print(f"  Common overlap samples: {len(common_times)}")
+
+        # Extract mobile data at the common timestamps
+        common_mobile_k1581 = _extract_mobile_at(common_times, t_bin, r1)
+        common_mobile_k1585 = _extract_mobile_at(common_times, t_bin, r2)
+
+        # Interpolate station data onto the common timeline
+        common_station_p = _interpolate_station(common_times, t_station_p, station_p)
+        common_station_w = _interpolate_station(common_times, t_station_w, station_w)
+
+        # Statistics on trimmed (common) interval
+        m1p, s1p = calculate_stats(common_mobile_k1581, common_station_p)
+        m2p, s2p = calculate_stats(common_mobile_k1585, common_station_p)
+        m1w, s1w = calculate_stats(common_mobile_k1581, common_station_w)
+        m2w, s2w = calculate_stats(common_mobile_k1585, common_station_w)
 
         print("  Statistics:")
         print(f"    P vs KT1581 -> mean={m1p:.2f}, std={s1p:.2f}")
@@ -175,8 +250,14 @@ def run_comparison(config):
         print(f"    W vs KT1581 -> mean={m1w:.2f}, std={s1w:.2f}")
         print(f"    W vs KT1585 -> mean={m2w:.2f}, std={s2w:.2f}")
 
-        # Write output, ensuring all arrays have the same length
-        N = min(len(d1p), len(d1w))
-        write_netcdf(output_files[day], day, t_bin[:N], d1p[:N], d2p[:N], dw[:N], dp[:N])
+        write_netcdf(
+            output_files[day],
+            day,
+            common_times,
+            common_mobile_k1581,
+            common_mobile_k1585,
+            common_station_w,
+            common_station_p,
+        )
 
     print("\nComparison processing complete.")
